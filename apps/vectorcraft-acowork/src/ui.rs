@@ -55,6 +55,34 @@ const BRIDGE_SCRIPT: &str = r##"<script data-acowork-bridge="2">
   }
   function startTheme(){applyTheme();if(applied===null&&!themeTimer)themeTimer=setInterval(applyTheme,200);}
 
+  // The shell's language, live. `app.language` takes the app's own short code, not the
+  // BCP 47 tag the shell sends: `zh-CN` is refused by `Lang::from_code`, which would leave
+  // the interface sitting on whatever it booted with. So the bridge maps the five
+  // languages ACowork offers. The first frame is already right because ACowork names the
+  // language in the entry URL (`?lang=`); this covers a change while the app is open,
+  // which would otherwise need a reload and lose the open document.
+  var LANG_CODES={"en":"en","zh-CN":"zh-hans","zh-TW":"zh-hant","ja":"ja","ko":"ko"};
+  var wantLang=null,langTimer=null;
+
+  function stopLang(){if(langTimer){clearInterval(langTimer);langTimer=null;}}
+
+  function applyLang(){
+    if(!wantLang)return;
+    var a=api();
+    if(!a||typeof a.execute!=="function")return; // wasm not up yet: keep polling
+    var code=wantLang;
+    Promise.resolve().then(function(){return a.execute("app.language",{lang:code});})
+      // Answered and refused is still an answer: retrying the same code cannot help.
+      .then(function(){stopLang();},function(){stopLang();});
+  }
+
+  function setLang(tag){
+    var code=LANG_CODES[tag];
+    if(!code||code===wantLang)return;
+    wantLang=code;applyLang();
+    if(!langTimer)langTimer=setInterval(applyLang,200);
+  }
+
   // The font stack lives in the app's wasm memory, so every frame reload starts
   // without it. Faces are fetched from this app's own origin and kept in the
   // page's own store, so a reopen of the same document re-adds them locally
@@ -355,6 +383,7 @@ const BRIDGE_SCRIPT: &str = r##"<script data-acowork-bridge="2">
     var d=e.data;
     if(!d||d.channel!=="acowork")return;
     if(d.type==="theme"){lastDark=(d.theme==="dark");applied=null;startTheme();}
+    else if(d.type==="locale")setLang(d.locale);
     else if(d.type==="openFile")deliver(d);
     else if(d.type==="saved")fire("saved",{id:d.id});
     else if(d.type==="saveFailed")fire("failed",{error:d.error||"save failed",id:d.id});
@@ -452,6 +481,24 @@ mod tests {
         assert_eq!(
             out.matches(BRIDGE_MARK).count(),
             again.matches(BRIDGE_MARK).count()
+        );
+    }
+
+    #[test]
+    fn bridge_carries_the_shell_language() {
+        let html = "<html><head></head><body></body></html>";
+        let out = inject_acowork_bridge(html);
+        assert!(
+            out.contains("\"locale\""),
+            "the shell can change the language while the app is open"
+        );
+        assert!(
+            out.contains("app.language"),
+            "and it reaches the app's own language command"
+        );
+        assert!(
+            out.contains("zh-hans") && out.contains("zh-hant"),
+            "the shell's zh-CN / zh-TW tags map to the codes `Lang::from_code` accepts"
         );
     }
 

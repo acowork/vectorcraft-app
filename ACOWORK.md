@@ -35,6 +35,10 @@ script into `/ui/` ([`apps/vectorcraft-acowork/src/ui.rs`](apps/vectorcraft-acow
 - uses the page API rather than a host mode (`craft-web-host` is not a dependency here):
   the file arrives through `window.vectorcraft.openFile(name, bytes)`;
 - pushes no theme — this app has no UI light theme, the drawing's own colours are the subject;
+- follows the shell's language: ACowork names it in the entry URL (`?lang=`, which
+  `detect_language` already reads), and a `locale` message applied while the app is open maps the
+  shell's tag to a code `Lang::from_code` accepts (`zh-CN` → `zh-hans`, `zh-TW` → `zh-hant`) before
+  running `app.language` — the command takes the app's own codes, not a BCP 47 tag;
 - forwards saves by watching the page API's saved-file list (`captureDownloads`), which has no
   save event of its own.
 
