@@ -1403,6 +1403,7 @@ dependencies = [
  "craft-ui",
  "craft-update",
  "craft-wayland",
+ "craft-web-host",
  "craft-window",
  "egui",
  "toml",
@@ -2507,6 +2508,18 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "craft-web-host"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0#a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0"
+dependencies = [
+ "craft-host",
+ "craft-platform",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

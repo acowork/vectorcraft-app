@@ -368,9 +368,30 @@ pub struct VectorcraftApp {
     /// The single-key tool shortcuts held down, the last held last, and the tool each goes back to
     /// when it is let go ([`shortcuts::HeldTool`]).
     pub(crate) held_tool: Vec<shortcuts::HeldTool>,
+    /// Documents opened in this browser session, keyed by path and file name, so Recent can reopen
+    /// them when there is no filesystem reader.
+    pub(crate) web_bytes: std::collections::HashMap<String, std::sync::Arc<[u8]>>,
 }
 
 impl VectorcraftApp {
+    /// The host stored this document under `name`: a Save As renamed it there, or the host's
+    /// library de-duplicated it.
+    ///
+    /// The title bar shows the file's name ([`vectorcraft_engine::DocState::title`]), so the
+    /// file the document points at is the one to move. A document the page never named gains
+    /// that file too — it is on the host under this name from now on.
+    pub fn apply_host_name(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        if let Ok(st) = self.session.doc_mut() {
+            if st.path.as_deref() != Some(name) {
+                st.path = Some(name.to_string());
+            }
+        }
+    }
+
     /// Whether a layer that takes the keys (a modal dialog, a popup) showed in the last pass, or a
     /// modal dialog opened since: a command or a canvas gesture waits while one does. This includes
     /// job progress, which is a modal layer.

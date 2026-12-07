@@ -21,6 +21,8 @@ const TEMPLATE_EXTS: &[&str] = &["vctemplate", "ait", "vectorcraft", "drawcraft"
 /// (`.jsx`, `.jsxinc`, `.jsxbin`) shows its check (Check Script…). → `document.open`'s result for
 /// a document opened now (its `warnings` say what didn't come in as it was), else null.
 pub fn open_bytes(app: &mut VectorcraftApp, name: &str, bytes: &[u8], path: Option<String>) -> Result<Value, String> {
+    let key = path.as_deref().unwrap_or(name);
+    remember_web_bytes(app, key, bytes);
     open_bytes_with(app, name, bytes, path, &Value::Null)
 }
 
@@ -595,7 +597,46 @@ fn document_index_for_path(app: &VectorcraftApp, path: &str, canonical: Option<&
 }
 
 fn read(app: &VectorcraftApp, path: &str) -> Result<Vec<u8>, String> {
-    app.services.read.as_ref().ok_or("no file reader")?(path)
+    if let Some(bytes) = web_bytes_for(app, path) {
+        return Ok(bytes.to_vec());
+    }
+    match app.services.read.as_ref() {
+        Some(read) => read(path),
+        None => Err(format!("{path}: on the web, open this file again from File › Open")),
+    }
+}
+
+/// Keep `bytes` for a later Recent reopen under `path` (and its file name) when there is no
+/// filesystem reader.
+pub(crate) fn remember_web_bytes(app: &mut VectorcraftApp, path: &str, bytes: impl AsRef<[u8]>) {
+    if app.services.read.is_some() && !cfg!(target_arch = "wasm32") {
+        return;
+    }
+    let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(bytes.as_ref());
+    app.web_bytes.insert(path.to_string(), bytes.clone());
+    if let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str())
+        && name != path
+    {
+        app.web_bytes.insert(name.to_string(), bytes);
+    }
+    if app.web_bytes.len() > MAX_RECENT_FILES.saturating_mul(2) {
+        let keep: std::collections::HashSet<&str> = app
+            .ui
+            .recent_files
+            .iter()
+            .flat_map(|p| {
+                let name = Path::new(p).file_name().and_then(|n| n.to_str());
+                std::iter::once(p.as_str()).chain(name)
+            })
+            .chain(std::iter::once(path))
+            .chain(Path::new(path).file_name().and_then(|n| n.to_str()))
+            .collect();
+        app.web_bytes.retain(|k, _| keep.contains(k.as_str()));
+    }
+}
+
+fn web_bytes_for(app: &VectorcraftApp, path: &str) -> Option<std::sync::Arc<[u8]>> {
+    app.web_bytes.get(path).cloned().or_else(|| Path::new(path).file_name().and_then(|n| n.to_str()).and_then(|name| app.web_bytes.get(name).cloned()))
 }
 
 /// Open the file at `path` (see [`open_bytes`]) → `document.open`'s result, or null.

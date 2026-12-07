@@ -75,6 +75,8 @@ struct Host {
     locks: Option<WebLocks>,
     /// Graphics restarts so far.
     restarts: u32,
+    /// Embedding page that stores saves instead of downloading them.
+    bridge: Option<crate::host::Bridge>,
 }
 
 pub fn start() {
@@ -84,6 +86,11 @@ pub fn start() {
         return;
     };
     detect_language();
+    // Connect before the runner so saves can post through `page_save` / `data-host="page"`.
+    let bridge = crate::host::Bridge::detect(&canvas);
+    if bridge.is_none() && query().contains("host=parent") {
+        log::warn!("?host=parent needs a framing page on the same origin; saves download instead");
+    }
     wasm_bindgen_futures::spawn_local(async move {
         // Before the first frame, which looks for copies a crash left behind.
         let locks = WebLocks::start(RECOVERY_PREFIX).await;
@@ -100,6 +107,7 @@ pub fn start() {
             ctx: crate::keys::ContextSlot::default(),
             locks,
             restarts: 0,
+            bridge,
         };
         track_paste(&host.pasted);
         crate::keys::keep_app_keys(host.ctx.clone());
@@ -123,6 +131,7 @@ async fn run(host: Host, canvas: web_sys::HtmlCanvasElement, moving: Option<Movi
     let slot = Rc::new(RefCell::new(moving.map(|m| m.app)));
     let (runner, taken, page) = (host.runner.clone(), slot.clone(), canvas.clone());
     let (pointers, pen_canvas) = (host.pointers.clone(), canvas.clone());
+    let bridge = host.bridge.clone();
     let result = runner
         .start(
             canvas,
@@ -148,7 +157,9 @@ async fn run(host: Host, canvas: web_sys::HtmlCanvasElement, moving: Option<Movi
                 egui_extras::install_image_loaders(ctx);
                 let files = {
                     let ctx = ctx.clone();
-                    BrowserFiles::new(move || ctx.request_repaint())
+                    let files = BrowserFiles::new(move || ctx.request_repaint());
+                    // Hosted: writes go to the embedding page (ACowork Save As location picker).
+                    if host.bridge.is_some() { files.page_saves(craft::web_host::files::page_save) } else { files }
                 };
                 // The web saves no preferences: the host keeps its default in-memory sections.
                 craft::host::Host::builder(AppInfo { id: "vectorcraft", name: "VectorCraft", version: env!("CARGO_PKG_VERSION") })
@@ -158,6 +169,10 @@ async fn run(host: Host, canvas: web_sys::HtmlCanvasElement, moving: Option<Movi
                     .files(Arc::new(files))
                     .install(ctx);
                 let services = services(host.inbox.clone(), host.place_inbox.clone(), host.locks.clone(), ctx.clone());
+                if let Some(bridge) = &host.bridge {
+                    bridge.listen(host.inbox.page.clone(), ctx.clone());
+                    bridge.post_ready();
+                }
                 let mut app = match taken.borrow_mut().take() {
                     Some(mut app) => {
                         // The old services asked the old context for frames.
@@ -190,7 +205,13 @@ async fn run(host: Host, canvas: web_sys::HtmlCanvasElement, moving: Option<Movi
                 el.remove();
             }
         }
-        (Err(e), None) => notice(&[&format!("VectorCraft failed to start: {}", js_err(e)), "A browser with WebGPU or WebGL2 is required."]),
+        (Err(e), None) => {
+            let msg = format!("VectorCraft failed to start: {}", js_err(e));
+            if let Some(bridge) = &bridge {
+                bridge.post_failed(&msg);
+            }
+            notice(&[&msg, "A browser with WebGPU or WebGL2 is required."]);
+        }
         (Err(e), Some(kept)) => {
             log::error!("vectorcraft-web: couldn't restart the graphics: {}", js_err(e));
             give_up(slot.borrow_mut().take(), kept);
@@ -409,6 +430,10 @@ impl eframe::App for WebShell {
         }
         let Some(app) = &mut self.app else { return };
         app.tick(ctx);
+        if let Some(bridge) = &self.host.bridge {
+            bridge.apply_host_name(app);
+            bridge.report_dirty(app.session.documents().iter().any(|d| d.is_dirty()));
+        }
         embed::logic(ctx, || app.close_decision());
     }
 
@@ -527,12 +552,22 @@ impl RecoveryStore for BrowserStore {
 }
 
 /// Trigger a browser download of `bytes` named after the last component of `path`.
+///
+/// When an embedding page hosts the app (`data-host="page"` / `?host=parent`), hand the bytes to
+/// that page first — ACowork's Save As dialog can then pick the workspace location. This must run
+/// **before** `captureDownloads`: that API keeps the bytes in the page API and the ACowork bridge
+/// later posts them with `saveAs:false`, which skips the location picker. `saveAs` is true so a
+/// left-nav canvas (no bound file) always opens the picker; a bound Save that should overwrite
+/// still goes through the same path until a finer intent is plumbed.
 fn download(path: &str, bytes: &[u8]) -> Result<(), String> {
+    let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "vectorcraft".into());
+    if let Some(result) = craft::web_host::files::page_save(&name, bytes, true) {
+        return result;
+    }
     if crate::api::capture(path, bytes) {
         return Ok(());
     }
     let js = |e: wasm_bindgen::JsValue| format!("{e:?}");
-    let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "vectorcraft".into());
     let window = web_sys::window().ok_or("no window")?;
     let document = window.document().ok_or("no document")?;
     let url = blob_url(bytes, fileio::format_for_name(&name).map_or("application/octet-stream", |f| f.mime))?;

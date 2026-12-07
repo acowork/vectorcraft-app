@@ -27,6 +27,8 @@ log = { workspace = true }
 egui_extras = { workspace = true }
 # `wgpu` pulls egui-wgpu's defaults: WebGPU plus the WebGL2 fallback.
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit"] }
+# Host page bridge (`data-host="page"` / `?host=parent`) for ACowork open/save.
+craft = { workspace = true, features = ["ui", "keymap", "automation", "platform", "web-host"] }
 # The page command API (storytold/craft-libs#413): the request plumbing behind window.vectorcraft.
 craft-web-api = { git = "https://github.com/storytold/craft-libs", rev = "a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0", version = "0.1.0" }
 

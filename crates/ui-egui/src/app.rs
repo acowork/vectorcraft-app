@@ -284,6 +284,7 @@ impl VectorcraftApp {
             #[cfg(test)]
             fail_next_tool_choice: None,
             held_tool: Vec::new(),
+            web_bytes: Default::default(),
         }
     }
 
