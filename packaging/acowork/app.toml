@@ -1,5 +1,5 @@
 id = "vectorcraft"
-version = "0.24.5"
+version = "0.25.1"
 name = "VectorCraft (ACowork)"
 description = "ACowork hosted adaptation of VectorCraft - Vector illustration in an iframe. Based on VectorCraft by the ArtCraft team; not an ArtCraft product."
 icon = "vectorcraft"

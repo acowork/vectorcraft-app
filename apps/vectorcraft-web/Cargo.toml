@@ -30,7 +30,7 @@ eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit"] }
 # Host page bridge (`data-host="page"` / `?host=parent`) for ACowork open/save.
 craft = { workspace = true, features = ["ui", "keymap", "automation", "platform", "web-host"] }
 # The page command API (storytold/craft-libs#413): the request plumbing behind window.vectorcraft.
-craft-web-api = { git = "https://github.com/storytold/craft-libs", rev = "a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0", version = "0.1.0" }
+craft-web-api = { git = "https://github.com/storytold/craft-libs", rev = "9b39bc4c49189848d58314427f27999a8006dbf7", version = "0.1.0" }
 
 wasm-bindgen = "0.2"
 serde_json = { workspace = true }
