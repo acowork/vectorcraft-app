@@ -88,6 +88,8 @@ impl Bridge {
         let host = self.host.clone();
         self.host.listen(move |message| {
             let Message::Open { name, data } = message else { return };
+            // The name is optional in the host message: an open without one is just "a file".
+            let name = name.unwrap_or_default();
             let label = if name.is_empty() { "a file" } else { name.as_str() };
             if data.size() > MAX_OPEN_BYTES {
                 log::warn!("host file {label} is over the open limit; not opened");
