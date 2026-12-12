@@ -1,4 +1,16 @@
-# The DXF writer goldens are compared byte for byte with the writer's output (LF line endings).
-crates/cad/tests/data/*.dxf -text
-# `cargo xtask ui-commands --check` compares this file byte for byte with rustfmt's output (LF line endings).
-crates/mcp/src/ui_catalog.rs -text
+# A shell script with CRLF line endings does not run on macOS: bash reads
+# `set -euo pipefail\r` and answers "invalid option name". Pin the types that are
+# executed or parsed to LF, whatever the checkout machine's autocrlf says.
+*.sh    text eol=lf
+*.py    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.toml  text eol=lf
+*.rev   text eol=lf
+
+# Image payloads keep whatever bytes they have.
+*.tiff  binary
+*.png   binary
+*.ico   binary
+*.icns  binary
+*.DS_Store binary
