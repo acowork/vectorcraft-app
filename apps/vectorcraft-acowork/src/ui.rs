@@ -35,6 +35,45 @@ const BRIDGE_SCRIPT: &str = r##"<script data-acowork-bridge="2">
   }
   dropLoading();
 
+  // WebKit freezes the pointer the moment an element's CSS cursor becomes `none`,
+  // and the pointer then cannot leave that element either: a canvas that paints
+  // its own cursor froze the pointer for good in Safari, so the app looked hung.
+  // Rewriting it after it lands is too late (that still froze); a 1x1 transparent
+  // cursor image is the same "no pointer" to the eye and WebKit tracks it (a
+  // cursor image from the start never froze — plan/vc-cursor-test.html in
+  // vectorcraft-app). The app hides the pointer through winit's
+  // `canvas.style.setProperty("cursor", "none")`, so `none` is caught before the
+  // DOM ever sees it, with a check on the style attribute as a second net.
+  // Bump this rev whenever anything in this bridge changes: ACowork's app_ui cache
+  // re-weaves an installed app's index.html only when the woven copy lacks it.
+  /*acowork-bridge-rev:3*/
+  var NO_POINTER="url(\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\") 0 0, auto";
+  try{
+    var decl=CSSStyleDeclaration.prototype,setp=decl.setProperty;
+    decl.setProperty=function(name,value,priority){
+      if(String(name).toLowerCase()==="cursor"&&value==="none")value=NO_POINTER;
+      return arguments.length>2?setp.call(this,name,value,priority):setp.call(this,name,value);
+    };
+  }catch(e){}
+  try{
+    var pd=Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype,"cursor");
+    if(pd&&pd.get&&pd.set){
+      Object.defineProperty(CSSStyleDeclaration.prototype,"cursor",{
+        configurable:true,enumerable:pd.enumerable,
+        get:function(){return pd.get.call(this);},
+        set:function(v){pd.set.call(this,v==="none"?NO_POINTER:v);}
+      });
+    }
+  }catch(e){}
+  try{
+    new MutationObserver(function(list){
+      for(var i=0;i<list.length;i++){
+        var el=list[i].target;
+        try{if(el.style&&el.style.cursor==="none")el.style.cursor=NO_POINTER;}catch(e2){}
+      }
+    }).observe(document.documentElement,{attributes:true,attributeFilter:["style"],subtree:true});
+  }catch(e){}
+
   // The host learns the app is up from `hello` (bridge 2), and an old host from
   // `ready`. Both, because a package outlives the Desktop build hosting it.
   // Only fire once the wasm canvas is listening — earlier and the host splash
@@ -229,6 +268,10 @@ const BRIDGE_SCRIPT: &str = r##"<script data-acowork-bridge="2">
 
   // One in-flight fetch per family: 微软雅黑 + Microsoft YaHei both hit the same TTC.
   var fontLoads={};
+  // ponytail: the whole file goes over as base64 and the app parses it on its own wasm thread,
+  // so a document that really names 宋体 still stalls once (63.8 MB TTC on macOS, ~1.3 GB peak).
+  // Only a document that needs it pays that now. Upgrade: have `/fonts/<family>` serve a subset
+  // built from the document's text, or move the parse off the page thread.
   function fetchAndAdd(family){
     var url=fontUrl(family);
     return fetch(url).then(function(r){
@@ -515,34 +558,11 @@ const BRIDGE_SCRIPT: &str = r##"<script data-acowork-bridge="2">
     if(opened===p.key)return;
     opened=p.key;
     post({channel:"acowork",type:"opened",id:p.id,name:p.name});
-    // The document is on screen; the font menu still has only the bundled faces until the
-    // ones a report or a slide most often picks are here. Load those now, in idle time, so
-    // the visible document is never delayed by a face nobody asked for.
-    setTimeout(preloadCommon,600);
-  }
-
-  // Common faces a Chinese document picks by hand. Names, not files: `/fonts` decides which
-  // of them this machine has.
-  var COMMON=["宋体","微软雅黑"];
-  function preloadCommon(){
-    var a=api();
-    if(!a||typeof a.execute!=="function"||pending)return;
-    var i=0;
-    (function next(){
-      if(i>=COMMON.length||pending)return;
-      var name=COMMON[i++];
-      var again=function(){setTimeout(next,50);};
-      // Ask what the app can *draw*, not what this document lacks: a menu font is not in the
-      // document, so `font.missing` answers "not missing" for exactly the ones wanted here.
-      Promise.resolve()
-        .then(function(){return a.execute("font.list",{all:true});})
-        .then(function(r){
-          var fams=(r&&r.families)||[];
-          var have=fams.some(function(f){return String(f).toLowerCase()===name.toLowerCase();});
-          return have?null:loadFamily(name);
-        })
-        .then(again,again);
-    })();
+    // No font is loaded here on a guess. A family reaches the app only when the document
+    // reports it missing (`settleFonts` below). A machine face is one whole file: 宋体 is
+    // 63.8 MB on macOS, 85 MB once base64'd into the page, and the app decodes and parses it
+    // on its own wasm thread — peak ~1.3 GB and a multi-second freeze that even a blank new
+    // document paid, because the guess ran on every delivery.
   }
 
   function retry(p){
@@ -739,6 +759,48 @@ mod tests {
         assert!(
             out.contains("zh-hans") && out.contains("zh-hant"),
             "the shell's zh-CN / zh-TW tags map to the codes `Lang::from_code` accepts"
+        );
+    }
+
+    #[test]
+    fn bridge_loads_no_font_the_document_did_not_ask_for() {
+        let html = "<html><head></head><body></body></html>";
+        let out = inject_acowork_bridge(html);
+        // A family is loaded only when the document's own `font.missing` names it. The guess
+        // this guards against cost a whole machine face on every delivery: 宋体 is 63.8 MB on
+        // macOS, 85 MB base64'd into the page, parsed on the app's wasm thread — a blank new
+        // document froze for seconds at ~1.3 GB (Windows pays the same with smaller files).
+        assert!(
+            !out.contains("preloadCommon"),
+            "no family is preloaded on a guess"
+        );
+        assert!(
+            out.contains("font.missing"),
+            "the document's own report is what loads a face"
+        );
+    }
+
+    #[test]
+    fn bridge_never_lets_the_pointer_be_hidden_with_css_none() {
+        let html = "<html><head></head><body></body></html>";
+        let out = inject_acowork_bridge(html);
+        // WebKit freezes the pointer the moment an element's CSS cursor becomes `none`, and the
+        // pointer cannot leave that element: the app paints its own cursor and hides the system
+        // one, which froze the pointer in Safari while Chrome was fine. Rewriting it after it
+        // lands is too late, so the write itself is replaced by an invisible 1x1 cursor image.
+        assert!(
+            out.contains(r#"==="cursor"&&value==="none""#),
+            "the `cursor:none` write is caught before the DOM applies it"
+        );
+        assert!(
+            out.contains("data:image/png;base64,iVBORw0KGgo"),
+            "and replaced by a transparent cursor image, not left hidden"
+        );
+        // ACowork's app_ui cache re-weaves an installed app only when this revision marker
+        // is absent, so the shim reaches existing installs without a reinstall.
+        assert!(
+            out.contains("acowork-bridge-rev:"),
+            "the bridge revision marker survives into the injected script"
         );
     }
 
